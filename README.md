@@ -16,9 +16,9 @@ Paquets construits depuis `packaging/`, publiés dans les
 
 | Format | Fichier | Dépôt |
 |---|---|---|
-| Solus (.eopkg) | `flatpak-update-booster-1.2.0-1-1-x86_64.eopkg` | [Linuxon/eopkg-repo](https://depoa.julien68.fr/Linuxon/eopkg-repo) (`f/flatpak-update-booster/`) |
-| Debian/Ubuntu (.deb) | `flatpak-update-booster_1.2.0-1_all.deb` | release v1.2.0 |
-| Fedora/openSUSE (.rpm) | `flatpak-update-booster-1.2.0-1.noarch.rpm` | release v1.2.0 |
+| Solus (.eopkg) | `flatpak-update-booster-1.2.1-1-1-x86_64.eopkg` | [Linuxon/eopkg-repo](https://depoa.julien68.fr/Linuxon/eopkg-repo) (`f/flatpak-update-booster/`) |
+| Debian/Ubuntu (.deb) | `flatpak-update-booster_1.2.1-1_all.deb` | release v1.2.1 |
+| Fedora/openSUSE (.rpm) | `flatpak-update-booster-1.2.1-1.noarch.rpm` | release v1.2.1 |
 
 Prérequis : `flatpak` et `util-linux` (binaire `script`, pour la barre de
 progression v1.2).

@@ -27,9 +27,13 @@
 # flatpak dessine SA barre dans la sortie capturée ; un renderer affiche alors
 # une ligne par paquet (barre + % + vitesse), comme `flatpak update`.
 #
+# v1.2.1 : --noninteractive basculait flatpak sur sa « quiet transaction »
+# (aucune progression émise, juste « Updating <ref> ») — la barre n'était
+# jamais capturable. On ne passe plus que -y en mode progression.
+#
 set -euo pipefail
 
-VERSION="1.2.0"
+VERSION="1.2.1"
 PROG="${0##*/}"
 
 JOBS=3
@@ -285,8 +289,11 @@ worker() {
   # LC_ALL=C : message « Nothing to update. » fiable quelle que soit la locale.
   # Si barre de progression : pseudo-TTY via `script -qec` pour que flatpak
   # dessine SA barre, qu'on capture puis analyse (% + vitesse).
+  # IMPORTANT : pas de --noninteractive ici — il bascule flatpak sur la
+  # « quiet transaction » qui n'émet aucune progression (juste « Updating <ref> »).
+  # -y suffit à répondre oui aux questions.
   if (( PROGRESS )); then
-    script -qec "LC_ALL=C flatpak update -y --noninteractive ${SCOPE_ARGS[*]} $app" \
+    script -qec "LC_ALL=C flatpak update -y ${SCOPE_ARGS[*]} $app" \
       /dev/null >"$log" 2>&1 </dev/null || rc=$?
   else
     LC_ALL=C flatpak update -y --noninteractive "${SCOPE_ARGS[@]}" "$app" >"$log" 2>&1 || rc=$?
