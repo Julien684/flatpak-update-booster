@@ -14,9 +14,9 @@ Paquets construits depuis `packaging/`, publiés dans les
 
 | Format | Fichier | Dépôt |
 |---|---|---|
-| Solus (.eopkg) | `flatpak-update-booster-1.2.2-3-1-x86_64.eopkg` | [Linuxon/eopkg-repo](https://depoa.julien68.fr/Linuxon/eopkg-repo) (`f/flatpak-update-booster/`) |
-| Debian/Ubuntu (.deb) | `flatpak-update-booster_1.2.2-1_all.deb` | release v1.2.2 |
-| Fedora/openSUSE (.rpm) | `flatpak-update-booster-1.2.2-1.noarch.rpm` | release v1.2.2 |
+| Solus (.eopkg) | `flatpak-update-booster-1.2.3-4-1-x86_64.eopkg` | [Linuxon/eopkg-repo](https://depoa.julien68.fr/Linuxon/eopkg-repo) (`f/flatpak-update-booster/`) |
+| Debian/Ubuntu (.deb) | `flatpak-update-booster_1.2.3-1_all.deb` | release v1.2.3 |
+| Fedora/openSUSE (.rpm) | `flatpak-update-booster-1.2.3-1.noarch.rpm` | release v1.2.3 |
 
 Prérequis : `flatpak` et `util-linux` (binaire `script`, pour la barre de
 progression v1.2).
@@ -26,7 +26,7 @@ Reconstruction locale des trois paquets :
 ```bash
 python3 packaging/build_eopkg.py   # dist/*.eopkg (format binaire Solus)
 bash packaging/build_deb.sh        # dist/*.deb (dpkg-deb)
-python3 packaging/build_rpm.py     # dist/*.rpm (sans rpmbuild : lead + en-têtes + cpio/xz)
+python3 packaging/build_rpm.py     # dist/*.rpm (sans rpmbuild : lead + en-tête de signature + en-tête + cpio/gzip)
 ```
 
 ## Pourquoi c'est possible
