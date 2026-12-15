@@ -1,0 +1,212 @@
+#!/usr/bin/env bash
+#
+# flatpak-update-booster — télécharge les mises à jour flatpak EN PARALLÈLE.
+#
+# Pourquoi ça marche : `flatpak update` ne télécharge qu'une application à la
+# fois (demande de téléchargement parallèle ouverte depuis 2022 :
+# flatpak/flatpak#5162, toujours non implémentée). En revanche, d'après le code
+# de flatpak (common/flatpak-dir.c) :
+#   - les pulls (téléchargements ostree) prennent un verrou PARTAGÉ du dépôt
+#     (« repo-lock » en LOCK_SH) -> plusieurs processus téléchargent en même temps ;
+#   - seul le déploiement prend le verrou exclusif (« lock », rapide, local) ;
+#   - la purge (prune) est la seule opération à verrou exclusif sur le dépôt.
+# Donc lancer un `flatpak update <app>` par application en parallèle parallélise
+# la phase réseau (la lente) ; les déploiements se serialisent brièvement.
+#
+set -euo pipefail
+
+VERSION="1.0.0"
+PROG="${0##*/}"
+
+JOBS=3
+RETRIES=1
+DRY_RUN=0
+INCLUDE_RUNTIMES=0
+SCOPE_ARGS=()
+APPS=()
+
+err() { printf '%s: %s\n' "$PROG" "$*" >&2; }
+
+usage() {
+  cat <<EOF
+Usage : $PROG [OPTIONS] [APPLICATION...]
+
+Télécharge les mises à jour flatpak en parallèle (un \`flatpak update\` par
+application). Sans argument, traite toutes les applications installées.
+
+Options :
+  -j, --jobs N      Téléchargements simultanés (défaut : 3)
+  -r, --retries N   Tentatives supplémentaires en cas d'échec (défaut : 1)
+  -u, --user        Installation par utilisateur uniquement
+  -s, --system      Installation système uniquement (root/polkit requis)
+      --runtimes    Inclure aussi les runtimes (défaut : applications seules)
+  -n, --dry-run     Afficher ce qui serait traité, sans rien télécharger
+  -h, --help        Aide
+  -V, --version     Version
+
+Exemples :
+  $PROG                       tout mettre à jour, 3 téléchargements en parallèle
+  $PROG -j 5                  5 téléchargements simultanés
+  $PROG -u org.gimp.GIMP      une seule application, installation utilisateur
+EOF
+}
+
+# ---------------------------------------------------------------------------
+# Analyse des options
+# ---------------------------------------------------------------------------
+while (( $# )); do
+  case "$1" in
+    -j|--jobs)
+      [[ $# -ge 2 ]] || { err "il manque un nombre après $1"; exit 2; }
+      JOBS="$2"; shift 2 ;;
+    -r|--retries)
+      [[ $# -ge 2 ]] || { err "il manque un nombre après $1"; exit 2; }
+      RETRIES="$2"; shift 2 ;;
+    -u|--user)   SCOPE_ARGS=(--user); shift ;;
+    -s|--system) SCOPE_ARGS=(--system); shift ;;
+    --runtimes)  INCLUDE_RUNTIMES=1; shift ;;
+    -n|--dry-run) DRY_RUN=1; shift ;;
+    -h|--help)   usage; exit 0 ;;
+    -V|--version) printf '%s %s\n' "$PROG" "$VERSION"; exit 0 ;;
+    --) shift; while (( $# )); do APPS+=("$1"); shift; done ;;
+    -*) err "option inconnue : $1"; usage >&2; exit 2 ;;
+    *)  APPS+=("$1"); shift ;;
+  esac
+done
+
+[[ "$JOBS"    =~ ^[1-9][0-9]*$ ]] || { err "--jobs doit être un entier >= 1"; exit 2; }
+[[ "$RETRIES" =~ ^[0-9]+$      ]] || { err "--retries doit être un entier >= 0"; exit 2; }
+
+command -v flatpak >/dev/null 2>&1 || { err "flatpak est introuvable dans PATH"; exit 1; }
+
+# ---------------------------------------------------------------------------
+# Cibles : applications explicites, ou tout ce qui est installé
+# ---------------------------------------------------------------------------
+list_installed() { # $1 = --app | --runtime
+  flatpak list "$1" "${SCOPE_ARGS[@]}" --columns=application 2>/dev/null \
+    | grep '\.' | sort -u
+}
+
+if (( ${#APPS[@]} )); then
+  mapfile -t targets < <(printf '%s\n' "${APPS[@]}" | sort -u)
+else
+  mapfile -t targets < <(list_installed --app)
+  if (( INCLUDE_RUNTIMES )); then
+    mapfile -t runtimes < <(list_installed --runtime)
+    targets+=("${runtimes[@]+"${runtimes[@]}"}")
+  fi
+fi
+
+if (( ${#targets[@]} == 0 )); then
+  echo "Aucune application installée (ou aucune correspondance)."
+  exit 0
+fi
+
+if (( DRY_RUN )); then
+  echo "Traitement de ${#targets[@]} élément(s) :"
+  printf '  - %s\n' "${targets[@]}"
+  exit 0
+fi
+
+echo "Mise à jour de ${#targets[@]} élément(s), $JOBS en parallèle…"
+
+LOGDIR="$(mktemp -d "${TMPDIR:-/tmp}/flatpak-booster.XXXXXX")"
+
+# ---------------------------------------------------------------------------
+# Un ouvrier : met à jour une application, enregistre son statut
+# ---------------------------------------------------------------------------
+worker() {
+  local app="$1"
+  local safe="${app//\//_}"
+  local log="$LOGDIR/$safe.log"
+  local code
+  # LC_ALL=C : message « Nothing to update. » fiable quelle que soit la locale.
+  if LC_ALL=C flatpak update -y --noninteractive "${SCOPE_ARGS[@]}" "$app" >"$log" 2>&1; then
+    if grep -qi 'nothing to update' "$log"; then
+      code="uptodate"
+    else
+      code="updated"
+    fi
+  else
+    code="failed"
+  fi
+  printf '%s\n' "$code" >"$LOGDIR/$safe.status"
+  case "$code" in
+    updated)  printf '  [OK]     %s — mis à jour\n'   "$app" ;;
+    uptodate) printf '  [OK]     %s — déjà à jour\n' "$app" ;;
+    failed)   printf '  [ECHEC]  %s — journal : %s\n' "$app" "$log" ;;
+  esac
+}
+
+# ---------------------------------------------------------------------------
+# Pool de travaux : au plus $JOBS ouvrier(s) à la fois
+# ---------------------------------------------------------------------------
+run_pool() {
+  local app
+  while IFS= read -r app; do
+    [[ -n "$app" ]] || continue
+    while (( $(jobs -rp | wc -l) >= JOBS )); do
+      wait -n 2>/dev/null || true
+    done
+    worker "$app" &
+  done
+  wait
+}
+
+FAILED_APPS=()
+collect_failures() {
+  FAILED_APPS=()
+  local app safe
+  for app in "${targets[@]}"; do
+    safe="${app//\//_}"
+    [[ -f "$LOGDIR/$safe.status" ]] || continue
+    if [[ "$(cat "$LOGDIR/$safe.status")" == "failed" ]]; then
+      FAILED_APPS+=("$app")
+    fi
+  done
+}
+
+run_pool < <(printf '%s\n' "${targets[@]}")
+collect_failures
+
+attempt=0
+while (( ${#FAILED_APPS[@]} > 0 && attempt < RETRIES )); do
+  attempt=$((attempt + 1))
+  echo "Nouvelles tentatives ($attempt/$RETRIES) pour ${#FAILED_APPS[@]} élément(s)…"
+  run_pool < <(printf '%s\n' "${FAILED_APPS[@]}")
+  collect_failures
+done
+
+# ---------------------------------------------------------------------------
+# Résumé
+# ---------------------------------------------------------------------------
+n_updated=0; n_uptodate=0; n_failed=0
+for app in "${targets[@]}"; do
+  safe="${app//\//_}"
+  case "$(cat "$LOGDIR/$safe.status" 2>/dev/null || echo absent)" in
+    updated)  n_updated=$((n_updated + 1)) ;;
+    uptodate) n_uptodate=$((n_uptodate + 1)) ;;
+    *)        n_failed=$((n_failed + 1)) ;;
+  esac
+done
+
+echo
+echo "Résumé : $n_updated mis à jour, $n_uptodate déjà à jour, $n_failed en échec (sur ${#targets[@]})"
+
+if (( n_failed > 0 )); then
+  echo
+  echo "Dernières lignes des journaux en échec :"
+  for app in "${targets[@]}"; do
+    safe="${app//\//_}"
+    if [[ "$(cat "$LOGDIR/$safe.status" 2>/dev/null)" == "failed" ]]; then
+      echo "--- $app ---"
+      tail -n 5 "$LOGDIR/$safe.log" 2>/dev/null | sed 's/^/    /'
+    fi
+  done
+  echo
+  echo "Journaux complets : $LOGDIR"
+  exit 1
+fi
+
+rm -rf "$LOGDIR"
+exit 0

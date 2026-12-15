@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Mock de `flatpak` pour tester flatpak-update-booster sans flatpak installé.
+set -euo pipefail
+
+MOCK_STATE="${MOCK_STATE:-/tmp/fab-mock-state}"
+mkdir -p "$MOCK_STATE"
+
+cmd="$1"; shift || true
+
+case "$cmd" in
+  list)
+    # args: --app|--runtime, --user, --columns=application
+    scope_user=0
+    for a in "$@"; do [[ "$a" == "--user" ]] && scope_user=1; done
+    if [[ "${MOCK_LIST_MODE:-ok}" == "empty" ]]; then
+      echo "Application"
+      exit 0
+    fi
+    echo "Application"
+    if [[ $scope_user == 1 ]]; then
+      printf '%s\n' org.test.OnlyUser
+    else
+      printf '%s\n' org.test.Alpha org.test.Beta org.test.Gamma org.test.Delta org.test.Epsilon
+    fi
+    ;;
+  update)
+    # args: -y --noninteractive [--user] <app>
+    app=""
+    for a in "$@"; do
+      case "$a" in
+        -y|--noninteractive|--user|--system) ;;
+        *) app="$a" ;;
+      esac
+    done
+    # Échec simulé : org.test.Delta échoue la 1re fois, réussit au retry.
+    failfile="$MOCK_STATE/$app.failed"
+    if [[ "$app" == "org.test.Delta" && ! -f "$failfile" ]]; then
+      touch "$failfile"
+      echo "error: simulated network failure" >&2
+      exit 1
+    fi
+    # Simulation de téléchargement : 1 s par app.
+    sleep 1
+    if [[ "$app" == "org.test.Beta" ]]; then
+      echo "Nothing to update."
+    else
+      echo "Looking for matches…"
+      echo "Updated install: $app"
+    fi
+    exit 0
+    ;;
+  *)
+    echo "mock flatpak: commande inconnue: $cmd" >&2
+    exit 1
+    ;;
+esac
