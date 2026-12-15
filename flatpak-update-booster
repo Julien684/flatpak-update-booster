@@ -31,9 +31,15 @@
 # (aucune progression émise, juste « Updating <ref> ») — la barre n'était
 # jamais capturable. On ne passe plus que -y en mode progression.
 #
+# v1.2.2 : les barres ne restaient pas en place (frames empilées) : le
+# renderer s'appuyait sur \033[s/\033[u (DECSC/DECRC), inopérants chez
+# certains terminaux ou après un scroll. Redessin désormais sur l'écran
+# alternatif (?1049), racine de l'écran à chaque frame. La vitesse
+# (écrite « 5.0 MB/s » par flatpak, avec espace) est aussi capturée.
+
 set -euo pipefail
 
-VERSION="1.2.1"
+VERSION="1.2.2"
 PROG="${0##*/}"
 
 JOBS=3
@@ -248,7 +254,9 @@ app_line() { # $1 = app → une ligne d'affichage (sans \n final)
   fi
   if [[ -n "$txt" ]]; then
     pct="$(grep -o '[0-9]\+%' <<<"$txt" | tail -n 1 | tr -d '%')"
-    speed="$(grep -o '[0-9.,]\+[KMGT]\?i\?B/s' <<<"$txt" | tail -n 1 || true)"
+    # flatpak (g_format_size) écrit la vitesse avec un espace : « 5.0 MB/s »
+    # — l'espace est donc optionnel dans la capture.
+    speed="$(grep -o '[0-9.,]\+[[:space:]]\?[KMGT]\?i\?B/s' <<<"$txt" | tail -n 1 || true)"
     [[ "$pct" =~ ^[0-9]+$ ]] || pct=0
     (( pct > 100 )) && pct=100
     fill=$(( pct * 20 / 100 ))
@@ -266,14 +274,20 @@ app_line() { # $1 = app → une ligne d'affichage (sans \n final)
 
 renderer() { # $1 = titre ; réaffiche le bloc (titre + lignes apps) jusqu'à TERM
   local title="$1" block app
-  trap 'printf "\033[u\033[J"; exit 0' TERM INT
-  printf '\033[s'
+  # Redessin sur l'écran alternatif (?1049) : chaque frame repart de la racine
+  # de l'écran (\033[H) et l'effacement (\033[J) gère les lignes restantes.
+  # Plus fiable que \033[s/\033[u (DECSC/DECRC), que certains terminaux
+  # ignorent ou qu'un scroll rend inopérant — les barres s'empilaient.
+  # À la sortie (TERM), retour à l'écran principal : le résumé s'affiche
+  # normalement, comme avant.
+  trap 'printf "\033[?1049l"; exit 0' TERM INT
+  printf '\033[?1049h'
   while :; do
     block="$title"$'\n'
     for app in "${POOL_APPS[@]}"; do
       block+="$(app_line "$app")"$'\n'
     done
-    printf '\033[u\033[J%s' "$block"
+    printf '\033[H%s\033[J' "$block"
     sleep 0.4
   done
 }
@@ -326,6 +340,12 @@ RENDERER=""
 run_pool() { # utilise POOL_APPS et TITLE (globaux)
   local app n pid
   local -a WORKER_PIDS=()
+  # Effacer statuts/journaux des tentatives précédentes AVANT de lancer le
+  # renderer : sinon, en reprise, il afficherait d'abord « en échec »
+  # (ancien statut) pendant que la nouvelle tentative est en cours.
+  for app in "${POOL_APPS[@]}"; do
+    rm -f "$LOGDIR/${app//\//_}.status" "$LOGDIR/${app//\//_}.log"
+  done
   if (( PROGRESS )); then
     renderer "$TITLE" &
     RENDERER=$!

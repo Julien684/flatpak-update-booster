@@ -18,8 +18,8 @@ SRC_DIR = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().p
 OUT_DIR = Path(sys.argv[2]) if len(sys.argv) > 2 else SRC_DIR / "dist"
 
 PACKAGE_NAME   = "flatpak-update-booster"
-VERSION        = "1.2.1"   # doit correspondre à VERSION dans le script
-RELEASE        = 2         # incrémenter à chaque republication à VERSION identique
+VERSION        = "1.2.2"   # doit correspondre à VERSION dans le script
+RELEASE        = 1         # incrémenter à chaque republication à VERSION identique
 DIST_RELEASE   = 1
 ARCH           = "x86_64"
 DIST_NAME      = "Solus"
@@ -146,7 +146,7 @@ def build():
             <Update release="{RELEASE}">
                 <Date>{today}</Date>
                 <Version>{VERSION}</Version>
-                <Comment>{PACKAGE_NAME} {VERSION} — correctif barre de progression</Comment>
+                <Comment>{PACKAGE_NAME} {VERSION} — barres de progression qui restent en place</Comment>
                 <Name>{PACKAGER_NAME}</Name>
                 <Email>{PACKAGER_EMAIL}</Email>
             </Update>

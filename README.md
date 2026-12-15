@@ -1,10 +1,11 @@
 # flatpak-update-booster
 
 > **⚠️ Pas entièrement testé.** La v1.0 (téléchargement parallèle) a été testée
-> et validée par l'utilisateur. Les v1.1 (détection groupée des paquets obsolètes
-> via `flatpak remote-ls --updates`) et v1.2 (barre de progression par paquet)
-> ne sont validées qu'avec le simulateur `flatpak` (`tests/mock-flatpak`) — les
-> retours d'un test réel sont les bienvenus.
+> et validée par l'utilisateur. La v1.2.1 (barre de progression par paquet) a
+> été validée en réel avec flatpak (pourcentages corrects). La v1.2.2 (barres
+> qui restent en place, redessin sur l'écran alternatif) et la v1.1 (détection
+> groupée via `flatpak remote-ls --updates`) attendent encore une validation
+> réelle — les retours d'un test sont les bienvenus.
 
 Petit outil bash dont le seul but : **télécharger les mises à jour flatpak en
 parallèle** au lieu de les télécharger une par une (ce que fait `flatpak update`).
@@ -16,9 +17,9 @@ Paquets construits depuis `packaging/`, publiés dans les
 
 | Format | Fichier | Dépôt |
 |---|---|---|
-| Solus (.eopkg) | `flatpak-update-booster-1.2.1-2-1-x86_64.eopkg` | [Linuxon/eopkg-repo](https://depoa.julien68.fr/Linuxon/eopkg-repo) (`f/flatpak-update-booster/`) |
-| Debian/Ubuntu (.deb) | `flatpak-update-booster_1.2.1-1_all.deb` | release v1.2.1 |
-| Fedora/openSUSE (.rpm) | `flatpak-update-booster-1.2.1-1.noarch.rpm` | release v1.2.1 |
+| Solus (.eopkg) | `flatpak-update-booster-1.2.2-1-1-x86_64.eopkg` | [Linuxon/eopkg-repo](https://depoa.julien68.fr/Linuxon/eopkg-repo) (`f/flatpak-update-booster/`) |
+| Debian/Ubuntu (.deb) | `flatpak-update-booster_1.2.2-1_all.deb` | release v1.2.2 |
+| Fedora/openSUSE (.rpm) | `flatpak-update-booster-1.2.2-1.noarch.rpm` | release v1.2.2 |
 
 Prérequis : `flatpak` et `util-linux` (binaire `script`, pour la barre de
 progression v1.2).
