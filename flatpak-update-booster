@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Copyright (C) 2026 Julien — Licence : GNU GPL v3 (voir fichier LICENSE).
 #
 # flatpak-update-booster — télécharge les mises à jour flatpak EN PARALLÈLE.
 #

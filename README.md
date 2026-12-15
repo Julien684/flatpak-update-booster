@@ -70,3 +70,8 @@ résumé « 4 mis à jour, 1 déjà à jour, 0 en échec ».
 Ce test valide la **logique du script** (pool de jobs, retries, classification,
 codes de sortie), pas son interaction avec flatpak — d'où l'avertissement « non
 testé » en tête de ce README.
+
+## Licence
+
+GNU GPL v3 — voir le fichier [LICENSE](LICENSE).
+Copyright (C) 2026 Julien.
