@@ -36,13 +36,17 @@
 # certains terminaux ou après un scroll. Redessin désormais sur l'écran
 # alternatif (?1049), racine de l'écran à chaque frame. La vitesse
 # (écrite « 5.0 MB/s » par flatpak, avec espace) est aussi capturée.
+#
+# v1.2.3 : affichage en colonnes alignées (nom | barre | % | vitesse |
+# statut — plus de « ✓ … » décalé), récapitulatif final listant les
+# paquets mis à jour, et 5 téléchargements en parallèle par défaut.
 
 set -euo pipefail
 
-VERSION="1.2.2"
+VERSION="1.2.3"
 PROG="${0##*/}"
 
-JOBS=3
+JOBS=5
 RETRIES=1
 DRY_RUN=0
 INCLUDE_RUNTIMES=0
@@ -62,7 +66,7 @@ jour disponible : la détection est groupée en une seule passe réseau par
 remote (\`flatpak remote-ls --updates\`) au lieu d'une vérification par paquet.
 
 Options :
-  -j, --jobs N      Téléchargements simultanés (défaut : 3)
+  -j, --jobs N      Téléchargements simultanés (défaut : 5)
   -r, --retries N   Tentatives supplémentaires en cas d'échec (défaut : 1)
   -u, --user        Installation par utilisateur uniquement
   -s, --system      Installation système uniquement (root/polkit requis)
@@ -75,7 +79,7 @@ Options :
   -V, --version     Version
 
 Exemples :
-  $PROG                       tout mettre à jour, 3 téléchargements en parallèle
+  $PROG                       tout mettre à jour, 5 téléchargements en parallèle
   $PROG -j 5                  5 téléchargements simultanés
   $PROG -u org.gimp.GIMP      une seule application, installation utilisateur
 EOF
@@ -224,51 +228,59 @@ COLOR=1
 [[ -n "${NO_COLOR:-}" || "${TERM:-}" == "dumb" ]] && COLOR=0
 
 app_line() { # $1 = app → une ligne d'affichage (sans \n final)
-  local app="$1" safe log st mark txt pct speed fill empty bar_fill bar_empty
+  # Toutes les lignes ont la même forme — colonnes alignées :
+  #   nom | [barre] | % | vitesse | statut
+  local app="$1" safe log st pct speed txt last mark color fill empty
+  local bar_fill bar_empty pct_col status
   safe="${app//\//_}"
-  if [[ -f "$LOGDIR/$safe.status" ]]; then
-    st="$(cat "$LOGDIR/$safe.status" 2>/dev/null || echo …)"
-    case "$st" in
-      updated)  mark="$OK_MARK"; txt="mis à jour" ;;
-      uptodate) mark="$OK_MARK"; txt="déjà à jour" ;;
-      failed)   mark="$KO_MARK"; txt="en échec (journal conservé)" ;;
-      *)        mark="…"; txt="$st" ;;
-    esac
-    if (( COLOR )); then
-      if [[ "$mark" == "$OK_MARK" ]]; then
-        printf '  \033[32m%s\033[0m %s — %s' "$mark" "$app" "$txt"
-      elif [[ "$mark" == "$KO_MARK" ]]; then
-        printf '  \033[31m%s\033[0m %s — %s' "$mark" "$app" "$txt"
-      else
-        printf '  %s %s — %s' "$mark" "$app" "$txt"
-      fi
-    else
-      printf '  %s %s — %s' "$mark" "$app" "$txt"
-    fi
-    return
-  fi
+  st=""
+  [[ -f "$LOGDIR/$safe.status" ]] && st="$(cat "$LOGDIR/$safe.status" 2>/dev/null || true)"
   log="$LOGDIR/$safe.log"
-  txt=""
+  # % / vitesse : capturés dans le journal que flatpak trace sous pseudo-TTY.
+  # flatpak (g_format_size) écrit la vitesse avec un espace : « 5.0 MB/s ».
+  pct=""; speed=""; txt=""
   if [[ -s "$log" ]]; then
     txt="$(strip_ansi "$log" | tr '\r' '\n' | grep -F '%' | tail -n 1 || true)"
   fi
   if [[ -n "$txt" ]]; then
     pct="$(grep -o '[0-9]\+%' <<<"$txt" | tail -n 1 | tr -d '%')"
-    # flatpak (g_format_size) écrit la vitesse avec un espace : « 5.0 MB/s »
-    # — l'espace est donc optionnel dans la capture.
     speed="$(grep -o '[0-9.,]\+[[:space:]]\?[KMGT]\?i\?B/s' <<<"$txt" | tail -n 1 || true)"
     [[ "$pct" =~ ^[0-9]+$ ]] || pct=0
     (( pct > 100 )) && pct=100
-    fill=$(( pct * 20 / 100 ))
-    empty=$(( 20 - fill ))
-    printf -v bar_fill '%*s' "$fill" ''
-    bar_fill="${bar_fill// /$BAR_FILL}"
-    printf -v bar_empty '%*s' "$empty" ''
-    bar_empty="${bar_empty// /$BAR_EMPTY}"
-    printf '  %-28s [%s%s] %3s%%  %s' "$app" "$bar_fill" "$bar_empty" "$pct" "$speed"
+  fi
+  mark=""; color=""
+  case "$st" in
+    updated)  pct=100; mark="$OK_MARK"; color=32; status="mis à jour" ;;
+    uptodate) pct="";  mark="$OK_MARK"; color=32; status="déjà à jour" ;;
+    failed)   mark="$KO_MARK"; color=31; status="en échec" ;;
+    "")
+      if [[ -n "$txt" ]]; then
+        status="" # la barre et le % parlent d'eux-mêmes
+      else
+        last=""
+        [[ -s "$log" ]] && last="$(strip_ansi "$log" | tr '\r' '\n' | grep -v '^[[:space:]]*$' | tail -n 1 || true)"
+        status="${last:-en attente…}"
+        (( ${#status} > 42 )) && status="${status:0:40}…"
+      fi ;;
+    *) status="$st" ;;
+  esac
+  if [[ "$pct" =~ ^[0-9]+$ ]]; then
+    fill=$(( pct * 20 / 100 )); empty=$(( 20 - fill ))
+    printf -v bar_fill '%*s' "$fill" '';    bar_fill="${bar_fill// /$BAR_FILL}"
+    printf -v bar_empty '%*s' "$empty" ''; bar_empty="${bar_empty// /$BAR_EMPTY}"
+    pct_col="$(printf '%3d%%' "$pct")"
   else
-    txt="$(strip_ansi "$log" 2>/dev/null | tr '\r' '\n' | grep -v '^[[:space:]]*$' | tail -n 1 || true)"
-    printf '  %-28s … %s' "$app" "${txt:-en attente…}"
+    bar_fill=""
+    printf -v bar_empty '%*s' 20 ''; bar_empty="${bar_empty// /$BAR_EMPTY}"
+    pct_col="    "
+  fi
+  printf '  %-*s  [%s%s] %s %11s  ' "$NAME_W" "$app" "$bar_fill" "$bar_empty" "$pct_col" "$speed"
+  if [[ -n "$status" ]]; then
+    if (( COLOR )) && [[ -n "$color" ]]; then
+      printf '\033[%sm%s %s\033[0m' "$color" "$mark" "$status"
+    else
+      printf '%s %s' "$mark" "$status"
+    fi
   fi
 }
 
@@ -337,6 +349,7 @@ worker() {
 # ---------------------------------------------------------------------------
 POOL_APPS=()
 RENDERER=""
+NAME_W=28 # largeur de la colonne « nom », recalculée par run_pool
 run_pool() { # utilise POOL_APPS et TITLE (globaux)
   local app n pid
   local -a WORKER_PIDS=()
@@ -345,6 +358,12 @@ run_pool() { # utilise POOL_APPS et TITLE (globaux)
   # (ancien statut) pendant que la nouvelle tentative est en cours.
   for app in "${POOL_APPS[@]}"; do
     rm -f "$LOGDIR/${app//\//_}.status" "$LOGDIR/${app//\//_}.log"
+  done
+  # largeur de la colonne « nom » : le plus long ID du pool, pour que les
+  # barres/%/vitesses de toutes les lignes commencent à la même colonne.
+  NAME_W=0
+  for app in "${POOL_APPS[@]}"; do
+    (( ${#app} > NAME_W )) && NAME_W=${#app}
   done
   if (( PROGRESS )); then
     renderer "$TITLE" &
@@ -418,6 +437,21 @@ done
 
 echo
 echo "Résumé : $n_updated mis à jour, $n_uptodate déjà à jour, $n_failed en échec (sur ${#targets[@]})"
+
+# Récapitulatif : la liste des paquets effectivement mis à jour.
+if (( n_updated > 0 )); then
+  echo
+  echo "Paquets mis à jour :"
+  for app in "${targets[@]}"; do
+    safe="${app//\//_}"
+    [[ "$(cat "$LOGDIR/$safe.status" 2>/dev/null || true)" == "updated" ]] || continue
+    if (( COLOR )); then
+      printf '  \033[32m%s\033[0m %s\n' "$OK_MARK" "$app"
+    else
+      printf '  %s %s\n' "$OK_MARK" "$app"
+    fi
+  done
+fi
 
 if (( n_failed > 0 )); then
   echo

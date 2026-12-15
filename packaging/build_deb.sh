@@ -6,7 +6,7 @@ set -euo pipefail
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="${1:-$SRC/dist}"
 PKG="flatpak-update-booster"
-VERSION="1.2.2"
+VERSION="1.2.3"
 DEB="${PKG}_${VERSION}-1_all.deb"
 
 WORK="$(mktemp -d)"

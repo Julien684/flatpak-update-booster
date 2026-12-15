@@ -18,12 +18,12 @@ SRC_DIR = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().p
 OUT_DIR = Path(sys.argv[2]) if len(sys.argv) > 2 else SRC_DIR / "dist"
 
 PACKAGE_NAME   = "flatpak-update-booster"
-VERSION        = "1.2.2"   # doit correspondre à VERSION dans le script
+VERSION        = "1.2.3"   # doit correspondre à VERSION dans le script
 # eopkg (pisi/operations/upgrade.py, is_upgradable) ne compare QUE le release :
 # `int(i_release) < int(release)` — la version n'entre pas dans le calcul.
 # Donc toujours un release STRICTEMENT supérieur au dernier publié, même pour
 # une nouvelle version (sinon « eopkg up » ne propose jamais la mise à jour).
-RELEASE        = 3         # dernier publié : 1.2.1-2 ; 1.2.2-1 et 1.2.1-1 insuffisants
+RELEASE        = 4         # dernier publié : 1.2.2-3 ; 1.2.3-4 pour la suite
 DIST_RELEASE   = 1
 ARCH           = "x86_64"
 DIST_NAME      = "Solus"

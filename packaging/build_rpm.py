@@ -27,7 +27,7 @@ SRC_DIR = Path(__file__).resolve().parent.parent
 OUT_DIR = Path(sys.argv[1]) if len(sys.argv) > 1 else SRC_DIR / "dist"
 
 NAME        = "flatpak-update-booster"
-VERSION     = "1.2.2"
+VERSION     = "1.2.3"
 RELEASE     = "1"
 ARCH        = "noarch"
 LICENSE     = "GPL-3.0-or-later"

@@ -1,11 +1,11 @@
 # flatpak-update-booster
 
-> **⚠️ Pas entièrement testé.** La v1.0 (téléchargement parallèle) a été testée
-> et validée par l'utilisateur. La v1.2.1 (barre de progression par paquet) a
-> été validée en réel avec flatpak (pourcentages corrects). La v1.2.2 (barres
-> qui restent en place, redessin sur l'écran alternatif) et la v1.1 (détection
-> groupée via `flatpak remote-ls --updates`) attendent encore une validation
-> réelle — les retours d'un test sont les bienvenus.
+> **⚠️ Pas entièrement testé.** La v1.0 (téléchargement parallèle), la v1.1
+> (détection groupée via `flatpak remote-ls --updates`), la v1.2.1 (barre de
+> progression par paquet) et la v1.2.2 (barres qui restent en place, redessin
+> sur l'écran alternatif) ont été validées en réel avec flatpak. La v1.2.3
+> (colonnes alignées, récapitulatif final des paquets mis à jour) attend encore
+> une validation réelle — les retours d'un test sont les bienvenus.
 
 Petit outil bash dont le seul but : **télécharger les mises à jour flatpak en
 parallèle** au lieu de les télécharger une par une (ce que fait `flatpak update`).
@@ -74,12 +74,16 @@ Comme `flatpak update`, chaque paquet affiche sa progression — en vue agrégé
 une ligne par paquet :
 
 ```
-Mise à jour de 4 élément(s), 3 en parallèle…
-  org.aaa.Foo                  [████████████░░░░░░░░]  60%  5.0MB/s
-  org.bbb.Bar                  [████████░░░░░░░░░░░░]  40%  3.2MB/s
-  org.ccc.Baz                  … en attente…
-  ✓ org.ddd.Qux — mis à jour
+Mise à jour de 4 élément(s), 4 en parallèle…
+  org.aaa.Foo  [████████████░░░░░░░░]  60%     5.0 MB/s
+  org.bbb.Bar  [████████░░░░░░░░░░░░]  40%     3.2 MB/s
+  org.ccc.Baz  [░░░░░░░░░░░░░░░░░░░░]             en attente…
+  org.ddd.Qux  [████████████████████] 100%     4.1 MB/s  ✓ mis à jour
 ```
+
+Chaque ligne a la même forme — **colonnes alignées** : nom (largeur adaptée au
+pool), barre, pourcentage, vitesse, statut. À la fin, un récapitulatif liste
+les paquets effectivement mis à jour.
 
 - flatpak ne dessine sa barre que sur un terminal ; chaque paquet est donc mis
   à jour sous pseudo-TTY (`script -qec`, util-linux) et la progression est
@@ -91,15 +95,15 @@ Mise à jour de 4 élément(s), 3 en parallèle…
 ## Usage
 
 ```bash
-./flatpak-update-booster              # tout mettre à jour, 3 en parallèle
-./flatpak-update-booster -j 5         # 5 téléchargements simultanés
+./flatpak-update-booster              # tout mettre à jour, 5 en parallèle
+./flatpak-update-booster -j 3         # 3 téléchargements simultanés
 ./flatpak-update-booster -u           # installation utilisateur uniquement
 ./flatpak-update-booster org.gimp.GIMP org.videolan.VLC   # apps précises
 ./flatpak-update-booster --dry-run    # lister les paquets avec mise à jour (sans télécharger)
 ./flatpak-update-booster --runtimes   # inclure les runtimes
 ```
 
-Options : `-j/--jobs N`, `-r/--retries N` (défaut 1), `-u/--user`, `-s/--system`,
+Options : `-j/--jobs N` (défaut 5), `-r/--retries N` (défaut 1), `-u/--user`, `-s/--system`,
 `--runtimes`, `--progress`/`--no-progress`, `-n/--dry-run`, `-h/--help`, `-V/--version`.
 
 Code de sortie : `0` si tout est à jour/mis à jour, `1` si des échecs restent
