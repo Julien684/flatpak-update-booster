@@ -11,17 +11,50 @@ cmd="$1"; shift || true
 case "$cmd" in
   list)
     # args: --app|--runtime, --user, --columns=application
-    scope_user=0
-    for a in "$@"; do [[ "$a" == "--user" ]] && scope_user=1; done
+    scope_user=0; kind=app
+    for a in "$@"; do
+      case "$a" in
+        --user)    scope_user=1 ;;
+        --runtime) kind=runtime ;;
+        --app)     kind=app ;;
+      esac
+    done
+    echo "Application"
     if [[ "${MOCK_LIST_MODE:-ok}" == "empty" ]]; then
-      echo "Application"
       exit 0
     fi
+    if [[ $scope_user == 1 ]]; then
+      if [[ $kind == runtime ]]; then printf '%s\n' org.test.OnlyUserRuntime
+      else printf '%s\n' org.test.OnlyUser; fi
+    else
+      if [[ $kind == runtime ]]; then printf '%s\n' org.test.Runtime org.test.Sdk
+      else printf '%s\n' org.test.Alpha org.test.Beta org.test.Gamma org.test.Delta org.test.Epsilon; fi
+    fi
+    ;;
+  remote-ls)
+    # args: --updates --app|--runtime [--user] --columns=application
+    # Monde du mock : ont une mise à jour disponible → Alpha, Gamma, Delta
+    # (système), OnlyUser (utilisateur), org.test.Runtime (runtime).
+    # Beta, Epsilon, Sdk sont déjà à jour.
+    scope_user=0; kind=app
+    for a in "$@"; do
+      case "$a" in
+        --user)    scope_user=1 ;;
+        --runtime) kind=runtime ;;
+        --app)     kind=app ;;
+      esac
+    done
+    case "${MOCK_REMOTE_LS_MODE:-ok}" in
+      fail)  echo "error: simulated remote failure" >&2; exit 1 ;;
+      empty) exit 0 ;;
+    esac
     echo "Application"
     if [[ $scope_user == 1 ]]; then
-      printf '%s\n' org.test.OnlyUser
+      if [[ $kind == runtime ]]; then : # pas de runtime utilisateur obsolète
+      else printf '%s\n' org.test.OnlyUser; fi
     else
-      printf '%s\n' org.test.Alpha org.test.Beta org.test.Gamma org.test.Delta org.test.Epsilon
+      if [[ $kind == runtime ]]; then printf '%s\n' org.test.Runtime
+      else printf '%s\n' org.test.Alpha org.test.Gamma org.test.Delta; fi
     fi
     ;;
   update)
@@ -40,14 +73,19 @@ case "$cmd" in
       echo "error: simulated network failure" >&2
       exit 1
     fi
+    # Cohérence avec le monde du mock : seules Alpha/Gamma/Delta (+ OnlyUser,
+    # OnlyUserRuntime, Runtime) ont des mises à jour ; les autres répondent
+    # « Nothing to update. » sans téléchargement.
+    case "$app" in
+      org.test.Beta|org.test.Epsilon|org.test.Sdk)
+        echo "Nothing to update."
+        exit 0
+        ;;
+    esac
     # Simulation de téléchargement : 1 s par app.
     sleep 1
-    if [[ "$app" == "org.test.Beta" ]]; then
-      echo "Nothing to update."
-    else
-      echo "Looking for matches…"
-      echo "Updated install: $app"
-    fi
+    echo "Looking for matches…"
+    echo "Updated install: $app"
     exit 0
     ;;
   *)

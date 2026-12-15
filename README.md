@@ -1,9 +1,9 @@
 # flatpak-update-booster
 
-> **⚠️ Outil non testé.** La logique (parallélisme, retries, résumé) a été validée
-> avec un simulateur de `flatpak` (`tests/mock-flatpak`), mais le script n'a jamais
-> été exécuté contre un vrai `flatpak`. À valider sur une machine avec flatpak
-> installé avant toute utilisation sérieuse.
+> **⚠️ Pas entièrement testé.** La v1.0 (téléchargement parallèle) a été testée
+> et validée par l'utilisateur. La v1.1 (détection groupée des paquets obsolètes
+> via `flatpak remote-ls --updates`) n'est validée qu'avec le simulateur
+> `flatpak` (`tests/mock-flatpak`) — les retours d'un test réel sont les bienvenus.
 
 Petit outil bash dont le seul but : **télécharger les mises à jour flatpak en
 parallèle** au lieu de les télécharger une par une (ce que fait `flatpak update`).
@@ -25,6 +25,25 @@ Donc : un `flatpak update <app>` par application, lancés en parallèle,
 parallélise la phase réseau (la lente) ; les déploiements se serialisent
 brièvement sans blocage.
 
+## Ce qui est mis à jour (v1.1)
+
+Par défaut, le script ne vérifie plus **tous** les paquets installés un par un
+(chaque `flatpak update <app>` refaisait sa propre résolution réseau).
+
+Il demande d'abord à flatpak `remote-ls --updates` (disponible depuis flatpak
+0.9.11) : cette commande ne liste que les refs **installées** dont le commit
+distant diffère du commit installé, en **une seule passe réseau par remote**
+(refresh groupé de l'état des remotes). Seuls ces paquets sont ensuite
+téléchargés, en parallèle.
+
+- Si la détection est impossible (remote injoignable, flatpak très ancien…),
+  le script retombe sur l'ancien comportement : vérification de chaque paquet
+  installé (avec un avertissement).
+- S'il n'y a aucune mise à jour : « Rien à mettre à jour. » et exit 0.
+- Les applications indiquées explicitement en ligne de commande court-circuitent
+  la pré-vérification (`flatpak update` signale lui-même celles qui sont à jour).
+- `-n/--dry-run` affiche donc « les paquets ayant une mise à jour disponible ».
+
 ## Usage
 
 ```bash
@@ -32,7 +51,7 @@ brièvement sans blocage.
 ./flatpak-update-booster -j 5         # 5 téléchargements simultanés
 ./flatpak-update-booster -u           # installation utilisateur uniquement
 ./flatpak-update-booster org.gimp.GIMP org.videolan.VLC   # apps précises
-./flatpak-update-booster --dry-run    # voir la liste sans télécharger
+./flatpak-update-booster --dry-run    # lister les paquets avec mise à jour (sans télécharger)
 ./flatpak-update-booster --runtimes   # inclure les runtimes
 ```
 
@@ -52,11 +71,15 @@ après retries (journaux par app dans un dossier temporaire, chemin affiché),
 - Un très grand nombre de jobs (`-j 10+`) sature probablement ton lien et le
   disque ; 3–5 est un bon point de départ.
 - Nécessite bash ≥ 4.3 (`wait -n`) et `flatpak` dans le PATH.
+- La détection groupée (`remote-ls --updates`) ignore les paquets en fin de vie
+  (EOL) et les installations hors remote configuré (sideload) : elles ne sont
+  pas mises à jour automatiquement.
 
 ## Test
 
-`tests/mock-flatpak` simule flatpak (5 apps, 1 s de « téléchargement » chacune,
-une échoue la première fois) pour valider la logique sans flatpak installé :
+`tests/mock-flatpak` simule flatpak (5 apps + 2 runtimes, 1 s de « téléchargement »
+chacune, une échoue la première fois ; 3 apps ont une mise à jour disponible)
+pour valider la logique sans flatpak installé :
 
 ```bash
 mkdir -p /tmp/mockbin
@@ -64,12 +87,17 @@ cp tests/mock-flatpak /tmp/mockbin/flatpak
 PATH=/tmp/mockbin:$PATH ./flatpak-update-booster -j 3
 ```
 
-Résultat attendu : ~3 s au lieu de ~6 s, retry automatique de l'app en échec,
-résumé « 4 mis à jour, 1 déjà à jour, 0 en échec ».
+Résultat attendu : seuls les 3 paquets avec mise à jour sont traités (au lieu
+des 5 installés), retry automatique de l'app en échec, résumé « 3 mis à jour,
+0 déjà à jour, 0 en échec ».
 
-Ce test valide la **logique du script** (pool de jobs, retries, classification,
-codes de sortie), pas son interaction avec flatpak — d'où l'avertissement « non
-testé » en tête de ce README.
+Variantes simulées : `MOCK_REMOTE_LS_MODE=empty` (rien à mettre à jour) ou
+`MOCK_REMOTE_LS_MODE=fail` (détection impossible → repli sur la vérification
+de tous les paquets installés).
+
+Ce test valide la **logique du script** (détection groupée, pool de jobs,
+retries, classification, codes de sortie), pas son interaction avec un vrai
+flatpak.
 
 ## Licence
 

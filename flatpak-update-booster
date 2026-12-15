@@ -3,6 +3,14 @@
 #
 # flatpak-update-booster — télécharge les mises à jour flatpak EN PARALLÈLE.
 #
+# Pour éviter de « vérifier paquet par paquet » (chaque `flatpak update <app>`
+# refaisait sa propre résolution réseau), le script détecte d'abord en une
+# seule passe les applications ayant réellement une mise à jour disponible :
+# `flatpak remote-ls --updates` ne liste que les refs installées dont le
+# commit distant diffère du commit installé, avec un seul fetch réseau groupé
+# par remote (au lieu d'un par paquet). Seules ces applications sont ensuite
+# mises à jour, en parallèle.
+#
 # Pourquoi ça marche : `flatpak update` ne télécharge qu'une application à la
 # fois (demande de téléchargement parallèle ouverte depuis 2022 :
 # flatpak/flatpak#5162, toujours non implémentée). En revanche, d'après le code
@@ -16,7 +24,7 @@
 #
 set -euo pipefail
 
-VERSION="1.0.0"
+VERSION="1.1.0"
 PROG="${0##*/}"
 
 JOBS=3
@@ -33,7 +41,9 @@ usage() {
 Usage : $PROG [OPTIONS] [APPLICATION...]
 
 Télécharge les mises à jour flatpak en parallèle (un \`flatpak update\` par
-application). Sans argument, traite toutes les applications installées.
+application). Sans argument, ne traite que les applications ayant une mise à
+jour disponible : la détection est groupée en une seule passe réseau par
+remote (\`flatpak remote-ls --updates\`) au lieu d'une vérification par paquet.
 
 Options :
   -j, --jobs N      Téléchargements simultanés (défaut : 3)
@@ -81,16 +91,53 @@ done
 command -v flatpak >/dev/null 2>&1 || { err "flatpak est introuvable dans PATH"; exit 1; }
 
 # ---------------------------------------------------------------------------
-# Cibles : applications explicites, ou tout ce qui est installé
+# Cibles : applications explicites, ou uniquement celles avec une mise à jour
 # ---------------------------------------------------------------------------
-list_installed() { # $1 = --app | --runtime
+list_installed() { # $1 = --app | --runtime — repli si la détection échoue
   flatpak list "$1" "${SCOPE_ARGS[@]}" --columns=application 2>/dev/null \
     | grep '\.' | sort -u
 }
 
+# Détection groupée des paquets obsolètes : `flatpak remote-ls --updates`
+# (depuis flatpak 0.9.11) ne liste que les refs installées dont le commit
+# distant diffère du commit installé — en rechargeant l'état de chaque remote
+# une seule fois (fetch réseau groupé par remote), au lieu d'une vérification
+# par paquet comme le faisait un `flatpak update <app>` lancé un par un.
+# Remplit OUTDATED_IDS (un ID par ligne) ; retourne 1 si la détection échoue.
+list_outdated() { # $1 = --app | --runtime
+  local out line
+  OUTDATED_IDS=()
+  if ! out="$(flatpak remote-ls --updates "$1" "${SCOPE_ARGS[@]}" --columns=application 2>/dev/null)"; then
+    return 1
+  fi
+  # Filtre : les IDs flatpak contiennent des points — écarte en-tête éventuel
+  # et lignes vides ; sort -u déduplique (plusieurs refs/archs/branches par app).
+  while IFS= read -r line; do
+    if [[ "$line" == *.* ]]; then OUTDATED_IDS+=("$line"); fi
+  done < <(printf '%s\n' "$out" | sort -u)
+  return 0
+}
+
+PRECHECKED=0
 if (( ${#APPS[@]} )); then
+  # Applications demandées explicitement : pas de pré-vérification,
+  # `flatpak update` signalera lui-même celles qui sont déjà à jour.
   mapfile -t targets < <(printf '%s\n' "${APPS[@]}" | sort -u)
+elif list_outdated --app; then
+  # Détection groupée : on ne télécharge que ce qui a une mise à jour.
+  PRECHECKED=1
+  targets=("${OUTDATED_IDS[@]+"${OUTDATED_IDS[@]}"}")
+  if (( INCLUDE_RUNTIMES )); then
+    if list_outdated --runtime; then
+      targets+=("${OUTDATED_IDS[@]+"${OUTDATED_IDS[@]}"}")
+    else
+      err "AVERTISSEMENT : détection des runtimes impossible ; runtimes ignorés"
+    fi
+  fi
 else
+  # Repli sur l'ancien comportement : vérifier chaque paquet installé.
+  err "AVERTISSEMENT : détection groupée impossible (flatpak remote-ls --updates en échec)"
+  err "               repli sur la vérification de chaque application installée"
   mapfile -t targets < <(list_installed --app)
   if (( INCLUDE_RUNTIMES )); then
     mapfile -t runtimes < <(list_installed --runtime)
@@ -99,12 +146,20 @@ else
 fi
 
 if (( ${#targets[@]} == 0 )); then
-  echo "Aucune application installée (ou aucune correspondance)."
+  if (( PRECHECKED )); then
+    echo "Rien à mettre à jour — toutes les applications sont à jour."
+  else
+    echo "Aucune application installée (ou aucune correspondance)."
+  fi
   exit 0
 fi
 
 if (( DRY_RUN )); then
-  echo "Traitement de ${#targets[@]} élément(s) :"
+  if (( PRECHECKED )); then
+    echo "Mise(s) à jour disponible(s) pour ${#targets[@]} élément(s) :"
+  else
+    echo "Traitement de ${#targets[@]} élément(s) :"
+  fi
   printf '  - %s\n' "${targets[@]}"
   exit 0
 fi
