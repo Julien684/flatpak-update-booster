@@ -22,15 +22,21 @@
 # Donc lancer un `flatpak update <app>` par application en parallèle parallélise
 # la phase réseau (la lente) ; les déploiements se serialisent brièvement.
 #
+# Barre de progression : flatpak ne dessine sa barre que sur un terminal ;
+# hors TTY il n'émet aucun progrès. Sous pseudo-TTY (`script -qec`, util-linux),
+# flatpak dessine SA barre dans la sortie capturée ; un renderer affiche alors
+# une ligne par paquet (barre + % + vitesse), comme `flatpak update`.
+#
 set -euo pipefail
 
-VERSION="1.1.0"
+VERSION="1.2.0"
 PROG="${0##*/}"
 
 JOBS=3
 RETRIES=1
 DRY_RUN=0
 INCLUDE_RUNTIMES=0
+FORCE_PROGRESS=""
 SCOPE_ARGS=()
 APPS=()
 
@@ -51,6 +57,9 @@ Options :
   -u, --user        Installation par utilisateur uniquement
   -s, --system      Installation système uniquement (root/polkit requis)
       --runtimes    Inclure aussi les runtimes (défaut : applications seules)
+      --progress    Forcer la barre de progression par paquet (défaut : auto
+                    si terminal ; nécessite \`script\` de util-linux)
+      --no-progress Sans barre de progression
   -n, --dry-run     Afficher ce qui serait traité, sans rien télécharger
   -h, --help        Aide
   -V, --version     Version
@@ -76,7 +85,9 @@ while (( $# )); do
     -u|--user)   SCOPE_ARGS=(--user); shift ;;
     -s|--system) SCOPE_ARGS=(--system); shift ;;
     --runtimes)  INCLUDE_RUNTIMES=1; shift ;;
-    -n|--dry-run) DRY_RUN=1; shift ;;
+    --progress)    FORCE_PROGRESS=1; shift ;;
+    --no-progress) FORCE_PROGRESS=0; shift ;;
+  -n|--dry-run) DRY_RUN=1; shift ;;
     -h|--help)   usage; exit 0 ;;
     -V|--version) printf '%s %s\n' "$PROG" "$VERSION"; exit 0 ;;
     --) shift; while (( $# )); do APPS+=("$1"); shift; done ;;
@@ -89,6 +100,19 @@ done
 [[ "$RETRIES" =~ ^[0-9]+$      ]] || { err "--retries doit être un entier >= 0"; exit 2; }
 
 command -v flatpak >/dev/null 2>&1 || { err "flatpak est introuvable dans PATH"; exit 1; }
+
+# Barre de progression : auto si terminal + `script` dispo ; --progress la
+# force, --no-progress la coupe.
+PROGRESS=0
+if [[ -n "$FORCE_PROGRESS" ]]; then
+  PROGRESS=$FORCE_PROGRESS
+elif [[ -t 1 ]] && command -v script >/dev/null 2>&1; then
+  PROGRESS=1
+fi
+if (( PROGRESS )) && ! command -v script >/dev/null 2>&1; then
+  err "AVERTISSEMENT : \`script\` (util-linux) introuvable ; barre désactivée"
+  PROGRESS=0
+fi
 
 # ---------------------------------------------------------------------------
 # Cibles : applications explicites, ou uniquement celles avec une mise à jour
@@ -164,9 +188,91 @@ if (( DRY_RUN )); then
   exit 0
 fi
 
-echo "Mise à jour de ${#targets[@]} élément(s), $JOBS en parallèle…"
+TITLE="Mise à jour de ${#targets[@]} élément(s), $JOBS en parallèle…"
+(( PROGRESS )) || echo "$TITLE"
 
 LOGDIR="$(mktemp -d "${TMPDIR:-/tmp}/flatpak-booster.XXXXXX")"
+
+# ---------------------------------------------------------------------------
+# Barre de progression par paquet (vue agrégée, comme `flatpak update`)
+# ---------------------------------------------------------------------------
+# flatpak ne dessine sa barre que sur un terminal (flatpak_fancy_output) ;
+# hors TTY il n'émet aucun progrès. Sous pseudo-TTY (`script -qec`), flatpak
+# dessine SA barre dans la sortie qu'on capture : on en extrait le % et la
+# vitesse, et un renderer affiche une ligne par paquet jusqu'à la fin du pool.
+
+strip_ansi() {
+  sed -e 's/\x1b\[[0-9;?]*[a-zA-Z]//g' "$1"
+}
+
+if [[ "$(locale charmap 2>/dev/null)" == "UTF-8" ]]; then
+  BAR_FILL='█'; BAR_EMPTY='░'; OK_MARK='✓'; KO_MARK='✗'
+else
+  BAR_FILL='#'; BAR_EMPTY='-'; OK_MARK='+'; KO_MARK='!'
+fi
+COLOR=1
+[[ -n "${NO_COLOR:-}" || "${TERM:-}" == "dumb" ]] && COLOR=0
+
+app_line() { # $1 = app → une ligne d'affichage (sans \n final)
+  local app="$1" safe log st mark txt pct speed fill empty bar_fill bar_empty
+  safe="${app//\//_}"
+  if [[ -f "$LOGDIR/$safe.status" ]]; then
+    st="$(cat "$LOGDIR/$safe.status" 2>/dev/null || echo …)"
+    case "$st" in
+      updated)  mark="$OK_MARK"; txt="mis à jour" ;;
+      uptodate) mark="$OK_MARK"; txt="déjà à jour" ;;
+      failed)   mark="$KO_MARK"; txt="en échec (journal conservé)" ;;
+      *)        mark="…"; txt="$st" ;;
+    esac
+    if (( COLOR )); then
+      if [[ "$mark" == "$OK_MARK" ]]; then
+        printf '  \033[32m%s\033[0m %s — %s' "$mark" "$app" "$txt"
+      elif [[ "$mark" == "$KO_MARK" ]]; then
+        printf '  \033[31m%s\033[0m %s — %s' "$mark" "$app" "$txt"
+      else
+        printf '  %s %s — %s' "$mark" "$app" "$txt"
+      fi
+    else
+      printf '  %s %s — %s' "$mark" "$app" "$txt"
+    fi
+    return
+  fi
+  log="$LOGDIR/$safe.log"
+  txt=""
+  if [[ -s "$log" ]]; then
+    txt="$(strip_ansi "$log" | tr '\r' '\n' | grep -F '%' | tail -n 1 || true)"
+  fi
+  if [[ -n "$txt" ]]; then
+    pct="$(grep -o '[0-9]\+%' <<<"$txt" | tail -n 1 | tr -d '%')"
+    speed="$(grep -o '[0-9.,]\+[KMGT]\?i\?B/s' <<<"$txt" | tail -n 1 || true)"
+    [[ "$pct" =~ ^[0-9]+$ ]] || pct=0
+    (( pct > 100 )) && pct=100
+    fill=$(( pct * 20 / 100 ))
+    empty=$(( 20 - fill ))
+    printf -v bar_fill '%*s' "$fill" ''
+    bar_fill="${bar_fill// /$BAR_FILL}"
+    printf -v bar_empty '%*s' "$empty" ''
+    bar_empty="${bar_empty// /$BAR_EMPTY}"
+    printf '  %-28s [%s%s] %3s%%  %s' "$app" "$bar_fill" "$bar_empty" "$pct" "$speed"
+  else
+    txt="$(strip_ansi "$log" 2>/dev/null | tr '\r' '\n' | grep -v '^[[:space:]]*$' | tail -n 1 || true)"
+    printf '  %-28s … %s' "$app" "${txt:-en attente…}"
+  fi
+}
+
+renderer() { # $1 = titre ; réaffiche le bloc (titre + lignes apps) jusqu'à TERM
+  local title="$1" block app
+  trap 'printf "\033[u\033[J"; exit 0' TERM INT
+  printf '\033[s'
+  while :; do
+    block="$title"$'\n'
+    for app in "${POOL_APPS[@]}"; do
+      block+="$(app_line "$app")"$'\n'
+    done
+    printf '\033[u\033[J%s' "$block"
+    sleep 0.4
+  done
+}
 
 # ---------------------------------------------------------------------------
 # Un ouvrier : met à jour une application, enregistre son statut
@@ -175,9 +281,17 @@ worker() {
   local app="$1"
   local safe="${app//\//_}"
   local log="$LOGDIR/$safe.log"
-  local code
+  local code rc=0
   # LC_ALL=C : message « Nothing to update. » fiable quelle que soit la locale.
-  if LC_ALL=C flatpak update -y --noninteractive "${SCOPE_ARGS[@]}" "$app" >"$log" 2>&1; then
+  # Si barre de progression : pseudo-TTY via `script -qec` pour que flatpak
+  # dessine SA barre, qu'on capture puis analyse (% + vitesse).
+  if (( PROGRESS )); then
+    script -qec "LC_ALL=C flatpak update -y --noninteractive ${SCOPE_ARGS[*]} $app" \
+      /dev/null >"$log" 2>&1 </dev/null || rc=$?
+  else
+    LC_ALL=C flatpak update -y --noninteractive "${SCOPE_ARGS[@]}" "$app" >"$log" 2>&1 || rc=$?
+  fi
+  if (( rc == 0 )); then
     if grep -qi 'nothing to update' "$log"; then
       code="uptodate"
     else
@@ -187,6 +301,9 @@ worker() {
     code="failed"
   fi
   printf '%s\n' "$code" >"$LOGDIR/$safe.status"
+  if (( PROGRESS )); then
+    return 0 # le renderer affiche le résultat
+  fi
   case "$code" in
     updated)  printf '  [OK]     %s — mis à jour\n'   "$app" ;;
     uptodate) printf '  [OK]     %s — déjà à jour\n' "$app" ;;
@@ -197,15 +314,38 @@ worker() {
 # ---------------------------------------------------------------------------
 # Pool de travaux : au plus $JOBS ouvrier(s) à la fois
 # ---------------------------------------------------------------------------
-run_pool() {
-  local app
-  while IFS= read -r app; do
-    [[ -n "$app" ]] || continue
-    while (( $(jobs -rp | wc -l) >= JOBS )); do
+POOL_APPS=()
+RENDERER=""
+run_pool() { # utilise POOL_APPS et TITLE (globaux)
+  local app n pid
+  local -a WORKER_PIDS=()
+  if (( PROGRESS )); then
+    renderer "$TITLE" &
+    RENDERER=$!
+  fi
+  for app in "${POOL_APPS[@]}"; do
+    while :; do
+      if [[ -n "$RENDERER" ]]; then
+        n=$(jobs -rp | grep -vx "$RENDERER" | wc -l || true)
+      else
+        n=$(jobs -rp | wc -l)
+      fi
+      (( n < JOBS )) && break
       wait -n 2>/dev/null || true
     done
     worker "$app" &
+    WORKER_PIDS+=($!)
   done
+  # Attendre les ouvriers par pid (le renderer ne meurt que là : il doit
+  # rester vivant pendant tout le pool).
+  for pid in "${WORKER_PIDS[@]+"${WORKER_PIDS[@]}"}"; do
+    wait "$pid" 2>/dev/null || true
+  done
+  if [[ -n "$RENDERER" ]]; then
+    kill "$RENDERER" 2>/dev/null || true
+    wait "$RENDERER" 2>/dev/null || true
+    RENDERER=""
+  fi
   wait
 }
 
@@ -222,14 +362,17 @@ collect_failures() {
   done
 }
 
-run_pool < <(printf '%s\n' "${targets[@]}")
+POOL_APPS=("${targets[@]}")
+run_pool
 collect_failures
 
 attempt=0
 while (( ${#FAILED_APPS[@]} > 0 && attempt < RETRIES )); do
   attempt=$((attempt + 1))
-  echo "Nouvelles tentatives ($attempt/$RETRIES) pour ${#FAILED_APPS[@]} élément(s)…"
-  run_pool < <(printf '%s\n' "${FAILED_APPS[@]}")
+  TITLE="Nouvelles tentatives ($attempt/$RETRIES) pour ${#FAILED_APPS[@]} élément(s)…"
+  (( PROGRESS )) || echo "$TITLE"
+  POOL_APPS=("${FAILED_APPS[@]}")
+  run_pool
   collect_failures
 done
 
@@ -256,7 +399,8 @@ if (( n_failed > 0 )); then
     safe="${app//\//_}"
     if [[ "$(cat "$LOGDIR/$safe.status" 2>/dev/null)" == "failed" ]]; then
       echo "--- $app ---"
-      tail -n 5 "$LOGDIR/$safe.log" 2>/dev/null | sed 's/^/    /'
+      strip_ansi "$LOGDIR/$safe.log" 2>/dev/null | tr '\r' '\n' \
+        | grep -v '^[[:space:]]*$' | tail -n 5 | sed 's/^/    /'
     fi
   done
   echo

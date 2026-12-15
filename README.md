@@ -1,9 +1,10 @@
 # flatpak-update-booster
 
 > **⚠️ Pas entièrement testé.** La v1.0 (téléchargement parallèle) a été testée
-> et validée par l'utilisateur. La v1.1 (détection groupée des paquets obsolètes
-> via `flatpak remote-ls --updates`) n'est validée qu'avec le simulateur
-> `flatpak` (`tests/mock-flatpak`) — les retours d'un test réel sont les bienvenus.
+> et validée par l'utilisateur. Les v1.1 (détection groupée des paquets obsolètes
+> via `flatpak remote-ls --updates`) et v1.2 (barre de progression par paquet)
+> ne sont validées qu'avec le simulateur `flatpak` (`tests/mock-flatpak`) — les
+> retours d'un test réel sont les bienvenus.
 
 Petit outil bash dont le seul but : **télécharger les mises à jour flatpak en
 parallèle** au lieu de les télécharger une par une (ce que fait `flatpak update`).
@@ -44,6 +45,26 @@ téléchargés, en parallèle.
   la pré-vérification (`flatpak update` signale lui-même celles qui sont à jour).
 - `-n/--dry-run` affiche donc « les paquets ayant une mise à jour disponible ».
 
+## Barre de progression par paquet (v1.2)
+
+Comme `flatpak update`, chaque paquet affiche sa progression — en vue agrégée,
+une ligne par paquet :
+
+```
+Mise à jour de 4 élément(s), 3 en parallèle…
+  org.aaa.Foo                  [████████████░░░░░░░░]  60%  5.0MB/s
+  org.bbb.Bar                  [████████░░░░░░░░░░░░]  40%  3.2MB/s
+  org.ccc.Baz                  … en attente…
+  ✓ org.ddd.Qux — mis à jour
+```
+
+- flatpak ne dessine sa barre que sur un terminal ; chaque paquet est donc mis
+  à jour sous pseudo-TTY (`script -qec`, util-linux) et la progression est
+  extraite de la sortie de flatpak lui-même (% + vitesse) — rien n'est simulé.
+- Actif automatiquement en terminal ; `--progress` pour forcer, `--no-progress`
+  pour couper. Hors terminal sans `--progress` : lignes `[OK]`/`[ECHEC]` classiques.
+- Sans `script` (util-linux) : avertissement et repli sans barre.
+
 ## Usage
 
 ```bash
@@ -56,7 +77,7 @@ téléchargés, en parallèle.
 ```
 
 Options : `-j/--jobs N`, `-r/--retries N` (défaut 1), `-u/--user`, `-s/--system`,
-`--runtimes`, `-n/--dry-run`, `-h/--help`, `-V/--version`.
+`--runtimes`, `--progress`/`--no-progress`, `-n/--dry-run`, `-h/--help`, `-V/--version`.
 
 Code de sortie : `0` si tout est à jour/mis à jour, `1` si des échecs restent
 après retries (journaux par app dans un dossier temporaire, chemin affiché),
@@ -94,6 +115,10 @@ des 5 installés), retry automatique de l'app en échec, résumé « 3 mis à jo
 Variantes simulées : `MOCK_REMOTE_LS_MODE=empty` (rien à mettre à jour) ou
 `MOCK_REMOTE_LS_MODE=fail` (détection impossible → repli sur la vérification
 de tous les paquets installés).
+
+Le simulateur émet de fausses lignes de progression (format de flatpak : `\r` +
+ANSI + % + vitesse) : `--progress` affiche alors une ligne par paquet avec
+barre/%/vitesse, retry visible ; `--no-progress` garde les lignes `[OK]`/`[ECHEC]`.
 
 Ce test valide la **logique du script** (détection groupée, pool de jobs,
 retries, classification, codes de sortie), pas son interaction avec un vrai

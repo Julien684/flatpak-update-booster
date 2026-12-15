@@ -82,9 +82,14 @@ case "$cmd" in
         exit 0
         ;;
     esac
-    # Simulation de téléchargement : 1 s par app.
-    sleep 1
+    # Simulation de téléchargement : ~1 s, avec fausses lignes de progression
+    # (format inspiré de flatpak : \r + ANSI + pourcentage + vitesse).
     echo "Looking for matches…"
+    for p in 15 40 70 90; do
+      printf '\r\033[2KDownloading: 60MB/100MB  %3d%%  5.0MB/s' "$p"
+      sleep 0.25
+    done
+    printf '\r\033[2K'
     echo "Updated install: $app"
     exit 0
     ;;
