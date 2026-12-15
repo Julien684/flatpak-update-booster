@@ -19,7 +19,7 @@ OUT_DIR = Path(sys.argv[2]) if len(sys.argv) > 2 else SRC_DIR / "dist"
 
 PACKAGE_NAME   = "flatpak-update-booster"
 VERSION        = "1.2.1"   # doit correspondre à VERSION dans le script
-RELEASE        = 1         # incrémenter à chaque republication à VERSION identique
+RELEASE        = 2         # incrémenter à chaque republication à VERSION identique
 DIST_RELEASE   = 1
 ARCH           = "x86_64"
 DIST_NAME      = "Solus"
