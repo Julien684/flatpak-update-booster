@@ -1,11 +1,8 @@
 # flatpak-update-booster
 
-> **⚠️ Pas entièrement testé.** La v1.0 (téléchargement parallèle), la v1.1
-> (détection groupée via `flatpak remote-ls --updates`), la v1.2.1 (barre de
-> progression par paquet) et la v1.2.2 (barres qui restent en place, redessin
-> sur l'écran alternatif) ont été validées en réel avec flatpak. La v1.2.3
-> (colonnes alignées, récapitulatif final des paquets mis à jour) attend encore
-> une validation réelle — les retours d'un test sont les bienvenus.
+> **Testé en réel** avec flatpak (v1.0 → v1.2.3) : téléchargement parallèle,
+> détection groupée (`flatpak remote-ls --updates`), barres de progression par
+> paquet qui restent en place, colonnes alignées et récapitulatif final.
 
 Petit outil bash dont le seul but : **télécharger les mises à jour flatpak en
 parallèle** au lieu de les télécharger une par une (ce que fait `flatpak update`).
