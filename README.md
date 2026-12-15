@@ -9,6 +9,28 @@
 Petit outil bash dont le seul but : **télécharger les mises à jour flatpak en
 parallèle** au lieu de les télécharger une par une (ce que fait `flatpak update`).
 
+## Installation
+
+Paquets construits depuis `packaging/`, publiés dans les
+[releases](https://depoa.julien68.fr/Linuxon/flatpak-update-booster/releases) :
+
+| Format | Fichier | Dépôt |
+|---|---|---|
+| Solus (.eopkg) | `flatpak-update-booster-1.2.0-1-1-x86_64.eopkg` | [Linuxon/eopkg-repo](https://depoa.julien68.fr/Linuxon/eopkg-repo) (`f/flatpak-update-booster/`) |
+| Debian/Ubuntu (.deb) | `flatpak-update-booster_1.2.0-1_all.deb` | release v1.2.0 |
+| Fedora/openSUSE (.rpm) | `flatpak-update-booster-1.2.0-1.noarch.rpm` | release v1.2.0 |
+
+Prérequis : `flatpak` et `util-linux` (binaire `script`, pour la barre de
+progression v1.2).
+
+Reconstruction locale des trois paquets :
+
+```bash
+python3 packaging/build_eopkg.py   # dist/*.eopkg (format binaire Solus)
+bash packaging/build_deb.sh        # dist/*.deb (dpkg-deb)
+python3 packaging/build_rpm.py     # dist/*.rpm (sans rpmbuild : lead + en-têtes + cpio/xz)
+```
+
 ## Pourquoi c'est possible
 
 `flatpak update` télécharge séquentiellement — une demande de téléchargement
