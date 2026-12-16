@@ -10,11 +10,11 @@ parallèle** au lieu de les télécharger une par une (ce que fait `flatpak upda
 ## Installation
 
 Paquets construits depuis `packaging/`, publiés dans les
-[releases](https://depoa.julien68.fr/Linuxon/flatpak-update-booster/releases) :
+[releases](https://github.com/Julien684/flatpak-update-booster/releases) :
 
 | Format | Fichier | Dépôt |
 |---|---|---|
-| Solus (.eopkg) | `flatpak-update-booster-1.2.3-4-1-x86_64.eopkg` | [Linuxon/eopkg-repo](https://depoa.julien68.fr/Linuxon/eopkg-repo) (`f/flatpak-update-booster/`) |
+| Solus (.eopkg) | `flatpak-update-booster-1.2.3-4-1-x86_64.eopkg` | [Julien684/eopkg-repo](https://github.com/Julien684/eopkg-repo) (`f/flatpak-update-booster/`) |
 | Debian/Ubuntu (.deb) | `flatpak-update-booster_1.2.3-1_all.deb` | release v1.2.3 |
 | Fedora/openSUSE (.rpm) | `flatpak-update-booster-1.2.3-1.noarch.rpm` | release v1.2.3 |
 
