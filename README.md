@@ -1,7 +1,8 @@
 # flatpak-update-booster
 
-> **Testé en réel** avec flatpak (v1.0 → v1.2.3) : téléchargement parallèle,
-> détection groupée (`flatpak remote-ls --updates`), barres de progression par
+> **Testé en réel** avec flatpak (v1.0 → v1.2.4) : téléchargement parallèle,
+> détection groupée (`flatpak remote-ls --updates`) couvrant **applications,
+> runtimes et extensions** (parité avec Discover), barres de progression par
 > paquet qui restent en place, colonnes alignées et récapitulatif final.
 
 Petit outil bash dont le seul but : **télécharger les mises à jour flatpak en
@@ -10,13 +11,13 @@ parallèle** au lieu de les télécharger une par une (ce que fait `flatpak upda
 ## Installation
 
 Paquets construits depuis `packaging/`, publiés dans les
-[releases](https://github.com/Julien684/flatpak-update-booster/releases) :
+[releases](https://depoa.julien68.fr/Linuxon/flatpak-update-booster/releases) :
 
 | Format | Fichier | Dépôt |
 |---|---|---|
-| Solus (.eopkg) | `flatpak-update-booster-1.2.3-4-1-x86_64.eopkg` | [Julien684/eopkg-repo](https://github.com/Julien684/eopkg-repo) (`f/flatpak-update-booster/`) |
-| Debian/Ubuntu (.deb) | `flatpak-update-booster_1.2.3-1_all.deb` | release v1.2.3 |
-| Fedora/openSUSE (.rpm) | `flatpak-update-booster-1.2.3-1.noarch.rpm` | release v1.2.3 |
+| Solus (.eopkg) | `flatpak-update-booster-1.2.4-5-1-x86_64.eopkg` | [Linuxon/eopkg-repo](https://depoa.julien68.fr/Linuxon/eopkg-repo) (`f/flatpak-update-booster/`) |
+| Debian/Ubuntu (.deb) | `flatpak-update-booster_1.2.4-1_all.deb` | release v1.2.4 |
+| Fedora/openSUSE (.rpm) | `flatpak-update-booster-1.2.4-1.noarch.rpm` | release v1.2.4 |
 
 Prérequis : `flatpak` et `util-linux` (binaire `script`, pour la barre de
 progression v1.2).
@@ -65,6 +66,31 @@ téléchargés, en parallèle.
   la pré-vérification (`flatpak update` signale lui-même celles qui sont à jour).
 - `-n/--dry-run` affiche donc « les paquets ayant une mise à jour disponible ».
 
+## Runtimes et extensions détectés aussi (v1.2.4)
+
+**Correctif** : jusqu'à v1.2.3, la détection groupée interrogeait
+`flatpak remote-ls --updates --app` — or ce filtre ne liste que les
+*applications*. Les **runtimes** (`org.gnome.Platform…`), les **extensions**
+(`org.freedesktop.Platform.Compat.i386`, `*.Codecs`, `org.winehq.Wine.gecko`…)
+et les composants de prise en charge (Mesa, GL, Wine…) vivent dans un autre
+bac : `remote-ls --runtime`. Résultat concret : Discover annonçait 9 mises à
+jour (~1 Go) pendant que le script répondait « Rien à mettre à jour ».
+
+Vérifié dans le code de flatpak (`app/flatpak-builtins-remote-ls.c`) : sans
+filtre de kind, `remote-ls` liste **les deux** bacs (`opt_app = TRUE;
+opt_runtime = !opt_app_runtime`). La détection du script utilise donc désormais
+un seul appel **sans filtre** — même une seule passe réseau qu'avant, mais
+avec parité totale avec Discover.
+
+- `flatpak update <ref>` accepte déjà les refs de runtimes/extensions sans
+  drapeau supplémentaire (`kinds` par défaut = app | runtime,
+  `common/flatpak-ref-utils.c`) : rien d'autre ne changeait à télécharger.
+- `--apps-only` restreint la détection aux applications (ancien comportement).
+- `--runtimes` est conservé mais devenu inutile (no-op) : c'est le défaut.
+- Testé en réel sur Solus (flatpak 1.18.6) : un runtime obsolète créé dans un
+  dépôt local de test est détecté sans filtre et manqué par `--app` — le bug
+  est reproduit puis corrigé ; `flatpak update` le met bien à jour.
+
 ## Barre de progression par paquet (v1.2)
 
 Comme `flatpak update`, chaque paquet affiche sa progression — en vue agrégée,
@@ -92,16 +118,16 @@ les paquets effectivement mis à jour.
 ## Usage
 
 ```bash
-./flatpak-update-booster              # tout mettre à jour, 5 en parallèle
+./flatpak-update-booster              # tout mettre à jour (apps + runtimes + extensions), 5 en parallèle
 ./flatpak-update-booster -j 3         # 3 téléchargements simultanés
 ./flatpak-update-booster -u           # installation utilisateur uniquement
 ./flatpak-update-booster org.gimp.GIMP org.videolan.VLC   # apps précises
 ./flatpak-update-booster --dry-run    # lister les paquets avec mise à jour (sans télécharger)
-./flatpak-update-booster --runtimes   # inclure les runtimes
+./flatpak-update-booster --apps-only  # applications seules (exclut runtimes et extensions)
 ```
 
 Options : `-j/--jobs N` (défaut 5), `-r/--retries N` (défaut 1), `-u/--user`, `-s/--system`,
-`--runtimes`, `--progress`/`--no-progress`, `-n/--dry-run`, `-h/--help`, `-V/--version`.
+`--apps-only`, `--runtimes` (no-op, conservé), `--progress`/`--no-progress`, `-n/--dry-run`, `-h/--help`, `-V/--version`.
 
 Code de sortie : `0` si tout est à jour/mis à jour, `1` si des échecs restent
 après retries (journaux par app dans un dossier temporaire, chemin affiché),
@@ -136,9 +162,11 @@ Résultat attendu : seuls les 3 paquets avec mise à jour sont traités (au lieu
 des 5 installés), retry automatique de l'app en échec, résumé « 3 mis à jour,
 0 déjà à jour, 0 en échec ».
 
-Variantes simulées : `MOCK_REMOTE_LS_MODE=empty` (rien à mettre à jour) ou
+Variantes simulées : `MOCK_REMOTE_LS_MODE=empty` (rien à mettre à jour),
 `MOCK_REMOTE_LS_MODE=fail` (détection impossible → repli sur la vérification
-de tous les paquets installés).
+de tous les paquets installés) ou `MOCK_REMOTE_LS_MODE=runtime_only` (seul un
+runtime a une mise à jour — le scénario du bug v1.2.3 : `--app` ne le voit
+pas, le défaut oui).
 
 Le simulateur émet de fausses lignes de progression (format de flatpak : `\r` +
 ANSI + % + vitesse) : `--progress` affiche alors une ligne par paquet avec

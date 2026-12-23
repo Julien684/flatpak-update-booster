@@ -32,11 +32,13 @@ case "$cmd" in
     fi
     ;;
   remote-ls)
-    # args: --updates --app|--runtime [--user] --columns=application
+    # args: --updates [--app|--runtime] [--user] --columns=application
+    # Sans filtre kind, flatpak liste LES DEUX kinds (apps + runtimes) : le
+    # mock reproduit ce comportement (kind=all par défaut).
     # Monde du mock : ont une mise à jour disponible → Alpha, Gamma, Delta
     # (système), OnlyUser (utilisateur), org.test.Runtime (runtime).
     # Beta, Epsilon, Sdk sont déjà à jour.
-    scope_user=0; kind=app
+    scope_user=0; kind=all
     for a in "$@"; do
       case "$a" in
         --user)    scope_user=1 ;;
@@ -47,14 +49,28 @@ case "$cmd" in
     case "${MOCK_REMOTE_LS_MODE:-ok}" in
       fail)  echo "error: simulated remote failure" >&2; exit 1 ;;
       empty) exit 0 ;;
+      # Scénario utilisateur v1.2.4 : aucune app obsolète, seul le runtime l'est.
+      runtime_only)
+        echo "Application"
+        case $kind in
+          app) : ;;                                   # aucune app obsolète
+          runtime) printf '%s\n' org.test.Runtime ;;
+          all) printf '%s\n' org.test.Runtime ;;     # apps + runtimes = juste le runtime
+        esac
+        exit 0 ;;
     esac
     echo "Application"
     if [[ $scope_user == 1 ]]; then
-      if [[ $kind == runtime ]]; then : # pas de runtime utilisateur obsolète
-      else printf '%s\n' org.test.OnlyUser; fi
+      case $kind in
+        runtime) : ;;                                # pas de runtime utilisateur obsolète
+        *) printf '%s\n' org.test.OnlyUser ;;
+      esac
     else
-      if [[ $kind == runtime ]]; then printf '%s\n' org.test.Runtime
-      else printf '%s\n' org.test.Alpha org.test.Gamma org.test.Delta; fi
+      case $kind in
+        runtime) printf '%s\n' org.test.Runtime ;;
+        app)     printf '%s\n' org.test.Alpha org.test.Gamma org.test.Delta ;;
+        all)     printf '%s\n' org.test.Alpha org.test.Gamma org.test.Delta org.test.Runtime ;;
+      esac
     fi
     ;;
   update)

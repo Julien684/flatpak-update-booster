@@ -40,16 +40,27 @@
 # v1.2.3 : affichage en colonnes alignées (nom | barre | % | vitesse |
 # statut — plus de « ✓ … » décalé), récapitulatif final listant les
 # paquets mis à jour, et 5 téléchargements en parallèle par défaut.
+#
+# v1.2.4 : la détection groupée inclut désormais les RUNTIMES et EXTENSIONS
+# par défaut. `flatpak remote-ls --updates --app` omet tout ce qui est
+# runtime/extension (ils sont bucketés côté `--runtime`) : un système dont
+# seules les runtimes sont obsolètes (GNOME Platform, freedesktop
+# Compat/codecs/GL, Wine gecko/mono…) était annoncé « à jour » alors que
+# Discover/`flatpak update` proposaient des mises à jour. La détection
+# passe par un seul appel sans filtre --app/--runtime (flatpak liste alors
+# les deux kinds), soit une seule passe réseau comme avant. `--apps-only`
+# restreint aux applications (ancien comportement) ; `--runtimes` est
+# conservé mais devenu no-op (c'est le défaut).
 
 set -euo pipefail
 
-VERSION="1.2.3"
+VERSION="1.2.4"
 PROG="${0##*/}"
 
 JOBS=5
 RETRIES=1
 DRY_RUN=0
-INCLUDE_RUNTIMES=0
+APPS_ONLY=0
 FORCE_PROGRESS=""
 SCOPE_ARGS=()
 APPS=()
@@ -61,16 +72,18 @@ usage() {
 Usage : $PROG [OPTIONS] [APPLICATION...]
 
 Télécharge les mises à jour flatpak en parallèle (un \`flatpak update\` par
-application). Sans argument, ne traite que les applications ayant une mise à
-jour disponible : la détection est groupée en une seule passe réseau par
-remote (\`flatpak remote-ls --updates\`) au lieu d'une vérification par paquet.
+élément). Sans argument, ne traite que les éléments ayant une mise à jour
+disponible — applications, runtimes et extensions : la détection est groupée
+en une seule passe réseau par remote (\`flatpak remote-ls --updates\`) au lieu
+d'une vérification par paquet.
 
 Options :
   -j, --jobs N      Téléchargements simultanés (défaut : 5)
   -r, --retries N   Tentatives supplémentaires en cas d'échec (défaut : 1)
   -u, --user        Installation par utilisateur uniquement
   -s, --system      Installation système uniquement (root/polkit requis)
-      --runtimes    Inclure aussi les runtimes (défaut : applications seules)
+      --apps-only   Applications seules (exclut runtimes et extensions)
+      --runtimes    Inclure runtimes et extensions (défaut ; option conservée)
       --progress    Forcer la barre de progression par paquet (défaut : auto
                     si terminal ; nécessite \`script\` de util-linux)
       --no-progress Sans barre de progression
@@ -98,7 +111,8 @@ while (( $# )); do
       RETRIES="$2"; shift 2 ;;
     -u|--user)   SCOPE_ARGS=(--user); shift ;;
     -s|--system) SCOPE_ARGS=(--system); shift ;;
-    --runtimes)  INCLUDE_RUNTIMES=1; shift ;;
+    --apps-only) APPS_ONLY=1; shift ;;
+    --runtimes)  APPS_ONLY=0; shift ;; # no-op : runtimes/extensions inclus par défaut
     --progress)    FORCE_PROGRESS=1; shift ;;
     --no-progress) FORCE_PROGRESS=0; shift ;;
   -n|--dry-run) DRY_RUN=1; shift ;;
@@ -141,11 +155,16 @@ list_installed() { # $1 = --app | --runtime — repli si la détection échoue
 # distant diffère du commit installé — en rechargeant l'état de chaque remote
 # une seule fois (fetch réseau groupé par remote), au lieu d'une vérification
 # par paquet comme le faisait un `flatpak update <app>` lancé un par un.
+# Sans filtre --app/--runtime, flatpak liste LES DEUX kinds (applications +
+# runtimes + extensions) : c'est le comportement par défaut ici, pour ne pas
+# manquer les mises à jour de runtimes (voir v1.2.4).
 # Remplit OUTDATED_IDS (un ID par ligne) ; retourne 1 si la détection échoue.
-list_outdated() { # $1 = --app | --runtime
-  local out line
+list_outdated() { # $1 optionnel = --app | --runtime (vide = tous kinds)
+  local out line kind="${1:-}"
   OUTDATED_IDS=()
-  if ! out="$(flatpak remote-ls --updates "$1" "${SCOPE_ARGS[@]}" --columns=application 2>/dev/null)"; then
+  local -a kind_filter=()
+  [[ -n "$kind" ]] && kind_filter=("$kind")
+  if ! out="$(flatpak remote-ls --updates "${kind_filter[@]+"${kind_filter[@]}"}" "${SCOPE_ARGS[@]}" --columns=application 2>/dev/null)"; then
     return 1
   fi
   # Filtre : les IDs flatpak contiennent des points — écarte en-tête éventuel
@@ -161,33 +180,38 @@ if (( ${#APPS[@]} )); then
   # Applications demandées explicitement : pas de pré-vérification,
   # `flatpak update` signalera lui-même celles qui sont déjà à jour.
   mapfile -t targets < <(printf '%s\n' "${APPS[@]}" | sort -u)
-elif list_outdated --app; then
-  # Détection groupée : on ne télécharge que ce qui a une mise à jour.
-  PRECHECKED=1
-  targets=("${OUTDATED_IDS[@]+"${OUTDATED_IDS[@]}"}")
-  if (( INCLUDE_RUNTIMES )); then
-    if list_outdated --runtime; then
-      targets+=("${OUTDATED_IDS[@]+"${OUTDATED_IDS[@]}"}")
-    else
-      err "AVERTISSEMENT : détection des runtimes impossible ; runtimes ignorés"
-    fi
-  fi
 else
-  # Repli sur l'ancien comportement : vérifier chaque paquet installé.
-  err "AVERTISSEMENT : détection groupée impossible (flatpak remote-ls --updates en échec)"
-  err "               repli sur la vérification de chaque application installée"
-  mapfile -t targets < <(list_installed --app)
-  if (( INCLUDE_RUNTIMES )); then
-    mapfile -t runtimes < <(list_installed --runtime)
-    targets+=("${runtimes[@]+"${runtimes[@]}"}")
+  # Détection groupée EN UNE PASSE réseau : `remote-ls --updates` sans filtre
+  # --app/--runtime liste applications + runtimes + extensions obsolètes (flatpak
+  # inclut les deux kinds par défaut). C'est exactement ce que `flatpak update`
+  # met à jour et ce que Discover affiche. `--apps-only` restreint aux
+  # applications (ancien comportement).
+  detect_kind=""
+  (( APPS_ONLY )) && detect_kind="--app"
+  if list_outdated "$detect_kind"; then
+    PRECHECKED=1
+    targets=("${OUTDATED_IDS[@]+"${OUTDATED_IDS[@]}"}")
+  else
+    # Repli sur l'ancien comportement : vérifier chaque paquet installé.
+    err "AVERTISSEMENT : détection groupée impossible (flatpak remote-ls --updates en échec)"
+    err "               repli sur la vérification de chaque paquet installé"
+    mapfile -t targets < <(list_installed --app)
+    if (( ! APPS_ONLY )); then
+      mapfile -t runtimes < <(list_installed --runtime)
+      targets+=("${runtimes[@]+"${runtimes[@]}"}")
+    fi
   fi
 fi
 
 if (( ${#targets[@]} == 0 )); then
   if (( PRECHECKED )); then
-    echo "Rien à mettre à jour — toutes les applications sont à jour."
+    if (( APPS_ONLY )); then
+      echo "Rien à mettre à jour — toutes les applications sont à jour."
+    else
+      echo "Rien à mettre à jour — tout est déjà à jour (applications, runtimes et extensions)."
+    fi
   else
-    echo "Aucune application installée (ou aucune correspondance)."
+    echo "Aucun élément installé (ou aucune correspondance)."
   fi
   exit 0
 fi
