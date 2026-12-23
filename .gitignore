@@ -1,3 +1,2 @@
 # Paquets binaires locaux (retirés du dépôt, conservés en local)
-dist/*.eopkg
-dist/*.rpm
+dist/
